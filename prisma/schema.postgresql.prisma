@@ -1,0 +1,478 @@
+// SocialReply AI — Production PostgreSQL Schema
+// Use this schema when deploying with managed PostgreSQL (Neon, Supabase, RDS, Vercel Postgres):
+//   cp prisma/schema.postgresql.prisma prisma/schema.prisma
+//   npx prisma migrate deploy
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id               String               @id @default(cuid())
+  email            String               @unique
+  name             String
+  passwordHash     String?
+  avatarUrl        String?
+  googleId         String?              @unique
+  emailVerified    Boolean              @default(false)
+  activeBusinessId String?
+  lastLoginAt      DateTime?
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
+
+  memberships      TeamMember[]
+  resetTokens      PasswordResetToken[]
+  assignedConvos   Conversation[]       @relation("AssignedAgent")
+  sentMessages     Message[]            @relation("SenderUser")
+  notes            InternalNote[]
+  auditLogs        AuditLog[]
+  supportTickets   SupportTicket[]
+}
+
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model Business {
+  id                  String              @id @default(cuid())
+  name                String
+  slug                String              @unique
+  industry            String              @default("E-commerce")
+  website             String?
+  description         String?
+  timezone            String              @default("UTC")
+  supportEmail        String?
+  onboardingStep      Int                 @default(1)
+  onboardingCompleted Boolean             @default(false)
+  dataRetentionDays   Int                 @default(180)
+  createdAt           DateTime            @default(now())
+  updatedAt           DateTime            @updatedAt
+
+  members             TeamMember[]
+  aiSettings          AISettings?
+  instagramAccounts   InstagramAccount[]
+  conversations       Conversation[]
+  messages            Message[]
+  comments            Comment[]
+  automationRules     AutomationRule[]
+  replyTemplates      ReplyTemplate[]
+  knowledgeDocs       KnowledgeDocument[]
+  internalNotes       InternalNote[]
+  analyticsEvents     AnalyticsEvent[]
+  subscription        Subscription?
+  usageRecords        UsageRecord[]
+  payments            Payment[]
+  auditLogs           AuditLog[]
+  supportTickets      SupportTicket[]
+}
+
+model TeamMember {
+  id           String    @id @default(cuid())
+  businessId   String
+  userId       String?
+  invitedEmail String?
+  role         String    @default("AGENT")
+  status       String    @default("ACTIVE")
+  invitedAt    DateTime?
+  joinedAt     DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  business     Business  @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  user         User?     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([businessId, userId])
+  @@index([businessId])
+  @@index([invitedEmail])
+}
+
+model AISettings {
+  id                  String   @id @default(cuid())
+  businessId          String   @unique
+  defaultStyle        String   @default("friendly")
+  replyMode           String   @default("approval")
+  commentAutoReply    Boolean  @default(true)
+  dmAutoReply         Boolean  @default(true)
+  customInstructions  String   @default("")
+  ignoreSpam          Boolean  @default(true)
+  preventDuplicates   Boolean  @default(true)
+  confidenceThreshold Float    @default(0.65)
+  handoffKeywords     String   @default("[\"human\",\"agent\",\"refund\",\"complaint\",\"manager\",\"lawyer\"]")
+  fallbackMessage     String   @default("Thanks for reaching out! I don't have the exact detail handy, so I've flagged this for our team and a specialist will reply shortly.")
+  strictGrounding     Boolean  @default(true)
+  model               String   @default("gpt-4o-mini")
+  updatedAt           DateTime @updatedAt
+
+  business            Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+}
+
+model InstagramAccount {
+  id                String         @id @default(cuid())
+  businessId        String
+  igUserId          String         @unique
+  username          String
+  name              String
+  profilePictureUrl String?
+  accountType       String         @default("BUSINESS")
+  followersCount    Int            @default(0)
+  mediaCount        Int            @default(0)
+  connectionMode    String         @default("DEMO")
+  status            String         @default("CONNECTED")
+  webhookSubscribed Boolean        @default(false)
+  permissions       String         @default("[]")
+  lastSyncedAt      DateTime?
+  lastError         String?
+  connectedAt       DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+
+  business          Business       @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  oauthToken        OAuthToken?
+  conversations     Conversation[]
+  comments          Comment[]
+
+  @@index([businessId])
+}
+
+model OAuthToken {
+  id                   String           @id @default(cuid())
+  instagramAccountId   String           @unique
+  encryptedAccessToken String
+  tokenType            String           @default("bearer")
+  expiresAt            DateTime?
+  scopes               String           @default("[]")
+  refreshedAt          DateTime?
+  createdAt            DateTime         @default(now())
+  updatedAt            DateTime         @updatedAt
+
+  instagramAccount     InstagramAccount @relation(fields: [instagramAccountId], references: [id], onDelete: Cascade)
+}
+
+model Conversation {
+  id                    String           @id @default(cuid())
+  businessId            String
+  instagramAccountId    String
+  externalParticipantId String
+  participantUsername   String
+  participantName       String
+  participantAvatar     String?
+  channel               String           @default("DM")
+  status                String           @default("OPEN")
+  intent                String?
+  isLead                Boolean          @default(false)
+  leadScore             Int              @default(0)
+  aiPaused              Boolean          @default(false)
+  assignedToId          String?
+  lastMessagePreview    String           @default("")
+  lastMessageAt         DateTime         @default(now())
+  unreadCount           Int              @default(0)
+  tags                  String           @default("[]")
+  createdAt             DateTime         @default(now())
+  updatedAt             DateTime         @updatedAt
+
+  business              Business         @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  instagramAccount      InstagramAccount @relation(fields: [instagramAccountId], references: [id], onDelete: Cascade)
+  assignedTo            User?            @relation("AssignedAgent", fields: [assignedToId], references: [id], onDelete: SetNull)
+  messages              Message[]
+  notes                 InternalNote[]
+
+  @@unique([instagramAccountId, externalParticipantId, channel])
+  @@index([businessId, status])
+  @@index([businessId, lastMessageAt])
+  @@index([assignedToId])
+}
+
+model Message {
+  id                String          @id @default(cuid())
+  businessId        String
+  conversationId    String
+  externalMessageId String?         @unique
+  direction         String
+  senderType        String
+  senderUserId      String?
+  body              String
+  status            String          @default("SENT")
+  aiConfidence      Float?
+  aiModel           String?
+  intent            String?
+  ruleId            String?
+  kbSources         String          @default("[]")
+  responseTimeMs    Int?
+  errorMessage      String?
+  createdAt         DateTime        @default(now())
+
+  business          Business        @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  conversation      Conversation    @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  senderUser        User?           @relation("SenderUser", fields: [senderUserId], references: [id], onDelete: SetNull)
+  rule              AutomationRule? @relation(fields: [ruleId], references: [id], onDelete: SetNull)
+
+  @@index([businessId, createdAt])
+  @@index([conversationId, createdAt])
+}
+
+model Comment {
+  id                 String           @id @default(cuid())
+  businessId         String
+  instagramAccountId String
+  externalCommentId  String           @unique
+  mediaId            String
+  mediaCaption       String?
+  mediaPermalink     String?
+  authorUsername     String
+  authorId           String?
+  text               String
+  status             String           @default("NEW")
+  isSpam             Boolean          @default(false)
+  intent             String?
+  replyText          String?
+  replyExternalId    String?
+  replyMode          String?
+  aiConfidence       Float?
+  ruleId             String?
+  kbSources          String           @default("[]")
+  repliedAt          DateTime?
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
+
+  business           Business         @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  instagramAccount   InstagramAccount @relation(fields: [instagramAccountId], references: [id], onDelete: Cascade)
+  rule               AutomationRule?  @relation(fields: [ruleId], references: [id], onDelete: SetNull)
+
+  @@index([businessId, status])
+  @@index([businessId, createdAt])
+}
+
+model AutomationRule {
+  id              String    @id @default(cuid())
+  businessId      String
+  name            String
+  description     String    @default("")
+  templateKey     String?
+  isActive        Boolean   @default(true)
+  triggerEvent    String    @default("BOTH")
+  matchType       String    @default("KEYWORDS")
+  keywords        String    @default("[]")
+  conditions      String    @default("{}")
+  replyMode       String    @default("AI")
+  replyTemplate   String    @default("")
+  aiInstructions  String    @default("")
+  replyStyle      String    @default("friendly")
+  followUpActions String    @default("[]")
+  handoffToHuman  Boolean   @default(false)
+  priority        Int       @default(10)
+  triggerCount    Int       @default(0)
+  lastTriggeredAt DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  business        Business  @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  messages        Message[]
+  comments        Comment[]
+
+  @@index([businessId, isActive, priority])
+}
+
+model ReplyTemplate {
+  id         String   @id @default(cuid())
+  businessId String
+  name       String
+  category   String   @default("general")
+  channel    String   @default("BOTH")
+  body       String
+  variables  String   @default("[]")
+  usageCount Int      @default(0)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  business   Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@index([businessId])
+}
+
+model KnowledgeDocument {
+  id             String   @id @default(cuid())
+  businessId     String
+  title          String
+  category       String   @default("FAQ")
+  content        String
+  sourceFileName String?
+  metadata       String   @default("{}")
+  isActive       Boolean  @default(true)
+  tokenEstimate  Int      @default(0)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  business       Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@index([businessId, category])
+  @@index([businessId, isActive])
+}
+
+model InternalNote {
+  id             String       @id @default(cuid())
+  businessId     String
+  conversationId String
+  authorId       String
+  body           String
+  createdAt      DateTime     @default(now())
+
+  business       Business     @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  author         User         @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt])
+}
+
+model WebhookEvent {
+  id              String    @id @default(cuid())
+  externalEventId String    @unique
+  provider        String
+  eventType       String
+  signatureValid  Boolean   @default(false)
+  payload         String
+  status          String    @default("RECEIVED")
+  errorMessage    String?
+  receivedAt      DateTime  @default(now())
+  processedAt     DateTime?
+
+  @@index([provider, receivedAt])
+}
+
+model AnalyticsEvent {
+  id             String   @id @default(cuid())
+  businessId     String
+  eventType      String
+  channel        String   @default("DM")
+  intent         String?
+  isAutomated    Boolean  @default(false)
+  isLead         Boolean  @default(false)
+  isHandoff      Boolean  @default(false)
+  responseTimeMs Int?
+  metadata       String   @default("{}")
+  createdAt      DateTime @default(now())
+
+  business       Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@index([businessId, createdAt])
+  @@index([businessId, eventType])
+}
+
+model SubscriptionPlan {
+  id                   String         @id @default(cuid())
+  code                 String         @unique
+  name                 String
+  description          String
+  priceMonthly         Int
+  priceAnnual          Int
+  maxAccounts          Int
+  maxAiRepliesPerMonth Int
+  maxTeamMembers       Int
+  maxKbDocs            Int
+  features             String         @default("[]")
+  isPopular            Boolean        @default(false)
+  sortOrder            Int            @default(0)
+
+  subscriptions        Subscription[]
+}
+
+model Subscription {
+  id                   String           @id @default(cuid())
+  businessId           String           @unique
+  planId               String
+  status               String           @default("ACTIVE")
+  billingCycle         String           @default("MONTHLY")
+  billingMode          String           @default("DEMO")
+  stripeCustomerId     String?
+  stripeSubscriptionId String?
+  currentPeriodStart   DateTime         @default(now())
+  currentPeriodEnd     DateTime
+  cancelAtPeriodEnd    Boolean          @default(false)
+  createdAt            DateTime         @default(now())
+  updatedAt            DateTime         @updatedAt
+
+  business             Business         @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  plan                 SubscriptionPlan @relation(fields: [planId], references: [id])
+  payments             Payment[]
+}
+
+model UsageRecord {
+  id              String   @id @default(cuid())
+  businessId      String
+  periodKey       String
+  aiRepliesUsed   Int      @default(0)
+  commentsHandled Int      @default(0)
+  dmsHandled      Int      @default(0)
+  leadsCaptured   Int      @default(0)
+  updatedAt       DateTime @updatedAt
+
+  business        Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@unique([businessId, periodKey])
+  @@index([businessId])
+}
+
+model Payment {
+  id                    String       @id @default(cuid())
+  businessId            String
+  subscriptionId        String
+  amountCents           Int
+  currency              String       @default("usd")
+  status                String       @default("PAID")
+  invoiceNumber         String       @unique
+  stripePaymentIntentId String?
+  description           String
+  paidAt                DateTime?
+  createdAt             DateTime     @default(now())
+
+  business              Business     @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  subscription          Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+
+  @@index([businessId, createdAt])
+}
+
+model AuditLog {
+  id           String   @id @default(cuid())
+  businessId   String
+  userId       String?
+  action       String
+  resourceType String
+  resourceId   String?
+  details      String   @default("{}")
+  ipAddress    String?
+  createdAt    DateTime @default(now())
+
+  business     Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  user         User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([businessId, createdAt])
+}
+
+model SupportTicket {
+  id         String    @id @default(cuid())
+  businessId String?
+  userId     String?
+  subject    String
+  category   String    @default("general")
+  message    String
+  status     String    @default("OPEN")
+  createdAt  DateTime  @default(now())
+
+  business   Business? @relation(fields: [businessId], references: [id], onDelete: SetNull)
+  user       User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([businessId])
+}
